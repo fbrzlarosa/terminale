@@ -11,7 +11,7 @@ use terminale_config::{CustomKeybind, KeyActionSpec};
 use winit::keyboard::{ModifiersState, PhysicalKey};
 
 use crate::{
-    shortcuts::{parse_binding, pressed_key_name},
+    shortcuts::{binding_matches, pressed_key_names},
     ShortcutAction,
 };
 
@@ -34,7 +34,7 @@ pub(crate) fn resolve_custom(
     logical: &winit::keyboard::Key,
     custom: &[CustomKeybind],
 ) -> Option<Vec<ResolvedAction>> {
-    let key = pressed_key_name(physical, logical)?;
+    let keys = pressed_key_names(physical, logical);
     let pressed = crate::shortcuts::ModFlags {
         ctrl: mods.control_key(),
         shift: mods.shift_key(),
@@ -46,10 +46,10 @@ pub(crate) fn resolve_custom(
         if bind.keys.is_empty() {
             continue;
         }
-        let Some((bm, bk)) = parse_binding(&bind.keys) else {
-            continue;
-        };
-        if bm != pressed || !bk.eq_ignore_ascii_case(&key) {
+        if !keys
+            .iter()
+            .any(|key| binding_matches(&bind.keys, pressed, key))
+        {
             continue;
         }
         // Combo matched — resolve the action list, skipping unknown names.
@@ -78,16 +78,16 @@ pub(crate) fn resolve_plugin_keybind(
     logical: &winit::keyboard::Key,
     combos: &[String],
 ) -> Option<usize> {
-    let key = pressed_key_name(physical, logical)?;
+    let keys = pressed_key_names(physical, logical);
     let pressed = crate::shortcuts::ModFlags {
         ctrl: mods.control_key(),
         shift: mods.shift_key(),
         alt: mods.alt_key(),
         meta: mods.super_key(),
     };
-    combos.iter().position(|combo| {
-        parse_binding(combo).is_some_and(|(bm, bk)| bm == pressed && bk.eq_ignore_ascii_case(&key))
-    })
+    combos
+        .iter()
+        .position(|combo| keys.iter().any(|key| binding_matches(combo, pressed, key)))
 }
 
 /// Resolve a single [`KeyActionSpec`] into a [`ResolvedAction`].

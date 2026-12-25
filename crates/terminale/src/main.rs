@@ -41,6 +41,8 @@ mod kitty_keyboard;
 mod links;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux_window;
+#[cfg(target_os = "macos")]
+mod macos_hotkey;
 mod markdown;
 mod monitor_names;
 mod mouse;
@@ -1443,9 +1445,7 @@ fn build_event_loop(backend: terminale_config::LinuxBackend) -> Result<EventLoop
 /// manager (must stay alive for the registration to remain active) and
 /// the hotkey id we'll watch for in the event loop. Empty `binding` =
 /// Quake disabled, returns `Ok((None, None))`.
-fn install_quake_hotkey(
-    binding: &str,
-) -> Result<(Option<global_hotkey::GlobalHotKeyManager>, Option<u32>)> {
+fn install_quake_hotkey(binding: &str) -> Result<(Option<QuakeGrab>, Option<u32>)> {
     let binding = binding.trim();
     if binding.is_empty() {
         return Ok((None, None));
@@ -1454,8 +1454,51 @@ fn install_quake_hotkey(
         .ok_or_else(|| color_eyre::eyre::eyre!("could not parse hotkey: '{binding}'"))?;
     let manager = global_hotkey::GlobalHotKeyManager::new()?;
     let id = hotkey.id();
+    // `global_hotkey` assumes a US keyboard on macOS; look the character up in
+    // the active layout instead. Keys that aren't a character (F12, Space, …)
+    // sit in the same place everywhere, so it handles those.
+    #[cfg(target_os = "macos")]
+    if let Some(keycode) = quake_trigger_token(binding)
+        .and_then(|key| {
+            let mut chars = key.chars();
+            chars.next().filter(|_| chars.next().is_none())
+        })
+        .and_then(macos_hotkey::keycode_for_char)
+    {
+        let raw = macos_hotkey::RawHotkey::register(keycode, hotkey.mods, id)?;
+        tracing::info!(
+            binding,
+            keycode,
+            "Quake hotkey resolved in the active layout"
+        );
+        return Ok((
+            Some(QuakeGrab {
+                _raw: Some(raw),
+                _manager: manager,
+            }),
+            Some(id),
+        ));
+    }
     manager.register(hotkey)?;
-    Ok((Some(manager), Some(id)))
+    Ok((
+        Some(QuakeGrab {
+            #[cfg(target_os = "macos")]
+            _raw: None,
+            _manager: manager,
+        }),
+        Some(id),
+    ))
+}
+
+/// The live Quake hotkey registration. Dropping it releases the key.
+struct QuakeGrab {
+    /// Layout-aware grab. Declared first so it is released before the manager
+    /// whose handler delivers its presses.
+    #[cfg(target_os = "macos")]
+    _raw: Option<macos_hotkey::RawHotkey>,
+    /// Owns the application-wide hotkey handler, and the grab itself wherever
+    /// `_raw` isn't used.
+    _manager: global_hotkey::GlobalHotKeyManager,
 }
 
 /// Parse a string like `"Ctrl+`"`, `"Alt+Space"`, `"Ctrl+Shift+T"` into
@@ -1664,7 +1707,7 @@ struct TerminaleApp {
     /// Never read after construction — held purely as an RAII guard so the
     /// OS hotkey registration stays alive (dropping it unregisters Quake).
     #[allow(dead_code)]
-    hotkeys: Option<global_hotkey::GlobalHotKeyManager>,
+    hotkeys: Option<QuakeGrab>,
     /// `id()` of the Quake-toggle hotkey, set when registration
     /// succeeded so `about_to_wait` knows which event to react to.
     quake_hotkey_id: Option<u32>,
@@ -3515,6 +3558,12 @@ impl TerminaleApp {
                 .create_window(attrs)
                 .expect("failed to create window"),
         );
+
+        // Before any geometry request too, and for every window rather than only
+        // on a Quake show: snaps and title-bar drags reach the top edge as well,
+        // and AppKit would leave them a menu-bar height too low.
+        #[cfg(target_os = "macos")]
+        crate::window_anim::macos_disable_frame_constraining(&window);
 
         // Before any geometry request: otherwise mutter turns a monitor-sized
         // restore or Quake dock into a full-screen the window cannot leave.
@@ -9225,6 +9274,9 @@ impl ApplicationHandler<UserEvent> for TerminaleApp {
                     },
                 ..
             } => {
+                // winit reports text for Cmd+<key> as if Cmd weren't held, so an
+                // unbound Cmd+V would type "v" into whatever has the keyboard.
+                let text = text.filter(|_| !shortcuts::is_command_chord(&state.modifiers));
                 // Just after a Quake show, swallow key presses briefly so the
                 // hotkey's still-held trigger key (e.g. the "1" in Ctrl+Shift+1)
                 // is never typed into the shell. See `quake_input_suppress_until`.
@@ -9390,6 +9442,7 @@ impl ApplicationHandler<UserEvent> for TerminaleApp {
                 } else {
                     terminale_term::KittyKeyboardFlags::default()
                 };
+                let modifiers = shortcuts::encoding_modifiers(&state.modifiers, &logical_key);
                 let key_bytes = if kitty_flags.any() {
                     use crate::kitty_keyboard::{KeyPhase, KittyOutcome};
                     let phase = if repeat && kitty_flags.report_event_types {
@@ -9399,30 +9452,20 @@ impl ApplicationHandler<UserEvent> for TerminaleApp {
                     };
                     match crate::kitty_keyboard::encode_key(
                         kitty_flags,
-                        &state.modifiers,
+                        &modifiers,
                         physical_key,
                         &logical_key,
                         text.as_deref(),
                         phase,
                     ) {
                         KittyOutcome::Bytes(b) => Some(b),
-                        KittyOutcome::Legacy => translate_key(
-                            &state.modifiers,
-                            physical_key,
-                            &logical_key,
-                            text,
-                            app_cursor,
-                        ),
+                        KittyOutcome::Legacy => {
+                            translate_key(&modifiers, physical_key, &logical_key, text, app_cursor)
+                        }
                         KittyOutcome::Ignore => None,
                     }
                 } else {
-                    translate_key(
-                        &state.modifiers,
-                        physical_key,
-                        &logical_key,
-                        text,
-                        app_cursor,
-                    )
+                    translate_key(&modifiers, physical_key, &logical_key, text, app_cursor)
                 };
                 if let Some(bytes) = key_bytes {
                     // Snap the viewport back to the live edge when typing while
@@ -9526,7 +9569,7 @@ impl ApplicationHandler<UserEvent> for TerminaleApp {
                 if let crate::kitty_keyboard::KittyOutcome::Bytes(bytes) =
                     crate::kitty_keyboard::encode_key(
                         kitty_flags,
-                        &state.modifiers,
+                        &shortcuts::encoding_modifiers(&state.modifiers, &logical_key),
                         physical_key,
                         &logical_key,
                         text.as_deref(),
@@ -14116,12 +14159,19 @@ fn menu_items_all(state: &RunningState) -> Vec<(RichMenuItem, MenuAction)> {
         })
         .collect();
 
+    // The binding actually configured, so a remap (or the platform's own
+    // defaults) never leaves the menu advertising a chord that does nothing.
+    let hint = |action| {
+        let b = binding_for(action, &state.shortcuts);
+        (!b.is_empty()).then_some(b)
+    };
+
     vec![
         (
             RichMenuItem {
                 label: "Copy".into(),
                 icon: Some(icons::glyph(&icons::COPY, bundled).into()),
-                hotkey: Some("Ctrl+Shift+C".into()),
+                hotkey: hint(ShortcutAction::Copy),
                 enabled: has_selection,
                 separator_before: false,
                 submenu: None,
@@ -14132,7 +14182,7 @@ fn menu_items_all(state: &RunningState) -> Vec<(RichMenuItem, MenuAction)> {
             RichMenuItem {
                 label: "Paste".into(),
                 icon: Some(icons::glyph(&icons::PASTE, bundled).into()),
-                hotkey: Some("Ctrl+Shift+V".into()),
+                hotkey: hint(ShortcutAction::Paste),
                 enabled: true,
                 separator_before: false,
                 submenu: None,
@@ -14143,7 +14193,7 @@ fn menu_items_all(state: &RunningState) -> Vec<(RichMenuItem, MenuAction)> {
             RichMenuItem {
                 label: "Select all".into(),
                 icon: Some(icons::glyph(&icons::SELECT_ALL, bundled).into()),
-                hotkey: Some("Ctrl+Shift+A".into()),
+                hotkey: hint(ShortcutAction::SelectAll),
                 enabled: true,
                 separator_before: false,
                 submenu: None,
@@ -14154,7 +14204,7 @@ fn menu_items_all(state: &RunningState) -> Vec<(RichMenuItem, MenuAction)> {
             RichMenuItem {
                 label: "Clear".into(),
                 icon: Some(icons::glyph(&icons::TRASH, bundled).into()),
-                hotkey: Some("Ctrl+L".into()),
+                hotkey: hint(ShortcutAction::Clear),
                 enabled: true,
                 separator_before: true,
                 submenu: None,
@@ -14357,7 +14407,7 @@ fn menu_items_all(state: &RunningState) -> Vec<(RichMenuItem, MenuAction)> {
             RichMenuItem {
                 label: "Explain selection".into(),
                 icon: Some(icons::glyph(&icons::BULB, bundled).into()),
-                hotkey: Some("Ctrl+Shift+E".into()),
+                hotkey: hint(ShortcutAction::ExplainSelection),
                 enabled: has_selection,
                 separator_before: true,
                 submenu: None,
@@ -14368,7 +14418,7 @@ fn menu_items_all(state: &RunningState) -> Vec<(RichMenuItem, MenuAction)> {
             RichMenuItem {
                 label: "Ask AI…".into(),
                 icon: Some(icons::glyph(&icons::MESSAGE, bundled).into()),
-                hotkey: Some("Ctrl+Shift+I".into()),
+                hotkey: hint(ShortcutAction::AiAssistant),
                 enabled: true,
                 separator_before: false,
                 submenu: None,
@@ -14379,7 +14429,7 @@ fn menu_items_all(state: &RunningState) -> Vec<(RichMenuItem, MenuAction)> {
             RichMenuItem {
                 label: "Reset zoom".into(),
                 icon: Some(icons::glyph(&icons::REFRESH, bundled).into()),
-                hotkey: Some("Ctrl+0".into()),
+                hotkey: hint(ShortcutAction::FontReset),
                 enabled: true,
                 separator_before: true,
                 submenu: None,
@@ -14410,7 +14460,7 @@ fn menu_items_all(state: &RunningState) -> Vec<(RichMenuItem, MenuAction)> {
             RichMenuItem {
                 label: "Settings…".into(),
                 icon: Some(icons::glyph(&icons::SETTINGS, bundled).into()),
-                hotkey: Some("Ctrl+,".into()),
+                hotkey: hint(ShortcutAction::Settings),
                 enabled: true,
                 separator_before: true,
                 submenu: None,
@@ -18388,14 +18438,15 @@ mod tests {
     #[test]
     fn new_window_action_resolves_from_default_binding() {
         let sc = terminale_config::ShortcutsConfig::default();
-        // Default is "Ctrl+Shift+N".
-        assert_eq!(
-            sc.new_window, "Ctrl+Shift+N",
-            "new_window must default to Ctrl+Shift+N"
-        );
+        let want = if cfg!(target_os = "macos") {
+            "Cmd+N"
+        } else {
+            "Ctrl+Shift+N"
+        };
+        assert_eq!(sc.new_window, want, "new_window default");
         let binding = binding_for(ShortcutAction::NewWindow, &sc);
         assert_eq!(
-            binding, "Ctrl+Shift+N",
+            binding, want,
             "binding_for(NewWindow) must return the configured string"
         );
     }

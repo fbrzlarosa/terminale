@@ -291,6 +291,9 @@ impl Config {
             let text = std::fs::read_to_string(&path)?;
             let mut cfg: Self = toml::from_str(&text)?;
             cfg.validate()?;
+            if cfg!(target_os = "macos") {
+                cfg.keybinds.shortcuts.adopt_macos_defaults();
+            }
             cfg.hydrate_ai_keys();
             Ok((cfg, path))
         } else {
@@ -1395,7 +1398,7 @@ always_on_top = false
 
     #[test]
     fn pane_keyboard_shortcuts_default_values() {
-        let sc = ShortcutsConfig::default();
+        let sc = ShortcutsConfig::ctrl_defaults();
         // Focus navigation is unbound by default (no collision risk).
         assert!(sc.focus_pane_left.is_empty());
         assert!(sc.focus_pane_right.is_empty());
@@ -1505,7 +1508,7 @@ resize_pane_down  = "Ctrl+Alt+ArrowDown"
 
     #[test]
     fn activate_tab_shortcuts_default_to_ctrl_digits() {
-        let sc = ShortcutsConfig::default();
+        let sc = ShortcutsConfig::ctrl_defaults();
         assert_eq!(sc.activate_tab_1, "Ctrl+1");
         assert_eq!(sc.activate_tab_2, "Ctrl+2");
         assert_eq!(sc.activate_tab_3, "Ctrl+3");
@@ -2155,7 +2158,7 @@ zen_hide = ["tab_bar", "status_bar", "pane_headers", "title_bar"]
     #[test]
     fn toggle_fullscreen_default_binding_is_f11() {
         assert_eq!(
-            ShortcutsConfig::default().toggle_fullscreen,
+            ShortcutsConfig::ctrl_defaults().toggle_fullscreen,
             "F11",
             "toggle_fullscreen must default to F11"
         );

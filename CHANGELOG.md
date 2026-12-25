@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 
 ## [Unreleased]
 
+### Changed
+- **macOS: shortcuts now use Cmd.** Copy and paste are Cmd+C / Cmd+V, new tab
+  is Cmd+T, split is Cmd+D / Cmd+Shift+D, and so on; the defaults were the
+  Windows/Linux Ctrl ones. A config whose shortcuts were never touched moves
+  over by itself; one with any customised shortcut is left exactly as it is.
+
+### Fixed
+- **macOS: the Quake hotkey did nothing on non-US keyboards.** A binding such
+  as `Cmd+\` was registered on the key that carries `\` on a US keyboard
+  (`ù` on an Italian one). It now follows the active keyboard layout,
+  including the extra key ISO keyboards have left of `1`.
+- **macOS: characters typed with Option reached the shell as escape
+  sequences.** `@`, `#`, `[`, `]`, `{` and `}` could not be typed on an
+  Italian keyboard, among others.
+- **macOS: a gap was left between the menu bar and a window snapped to the
+  top** (or restored or dragged there) until the first Quake reveal.
+- **macOS: hiding the Quake drop-down left the keyboard focused on nothing.**
+  Focus now goes back to the app you came from.
+- **macOS: an unbound Cmd shortcut typed its letter into the shell.**
+- **Punctuation shortcuts follow the keyboard layout.** `Ctrl+-` and `Ctrl+=`
+  match the keys that type `-` and `=` (or `+`), not only their US positions.
+- **The right-click menu showed fixed shortcuts** instead of the configured
+  ones.
+
 ## [0.1.56]
 
 ### Fixed

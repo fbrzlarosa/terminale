@@ -279,6 +279,9 @@ terminale ctl screenshot shot.png  # PNG of the window
   quake drop-down ...... Ctrl+`      (global)
 ```
 
+On macOS use Cmd in place of Ctrl, and `Cmd+letter` for find and the clipboard
+(`Cmd+F`, `Cmd+C`, `Cmd+V`); the Quake key stays on Ctrl.
+
 All of the above are rebindable — see [Configuration](#configuration).
 
 ---

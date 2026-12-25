@@ -3838,7 +3838,9 @@ fn egui_key_name(key: egui::Key) -> Option<&'static str> {
         Key::Insert => "Insert",
         Key::Backtick => "`",
         Key::Minus => "-",
-        Key::Equals => "=",
+        // `+` can't be spelled in a binding; it matches as `=` (see
+        // `shortcuts::pressed_key_names`).
+        Key::Equals | Key::Plus => "=",
         Key::OpenBracket => "[",
         Key::CloseBracket => "]",
         Key::Backslash => "\\",

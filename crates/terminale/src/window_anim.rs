@@ -446,7 +446,7 @@ pub(crate) fn apply_window_rect(window: &Window, rect: terminale_config::WindowR
 /// winit class, and is harmless for non-docked windows (terminale windows are
 /// borderless with their own chrome, so the menu-bar avoidance buys nothing).
 #[cfg(target_os = "macos")]
-fn macos_disable_frame_constraining(window: &Window) {
+pub(crate) fn macos_disable_frame_constraining(window: &Window) {
     use objc2::runtime::{AnyClass, AnyObject, Sel};
     use objc2::{msg_send, sel};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -857,7 +857,7 @@ fn macos_dock_anim(
             // Animate down to collapsed, then hide.
             let _: () =
                 msg_send![ns_window, setFrame: collapsed, display: Bool::YES, animate: Bool::YES];
-            window.set_visible(false);
+            hide_quake_window(window);
         }
     }
     true
@@ -875,6 +875,60 @@ pub(crate) fn macos_activate() {
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         if !app.is_null() {
             let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
+        }
+    }
+}
+
+/// Hide a Quake window, handing keyboard focus back to the app the user came
+/// from.
+///
+/// On macOS focus belongs to the *application*: ordering its last window out
+/// leaves terminale active with nothing on screen, and typing goes nowhere until
+/// the user clicks something. Hiding the application makes the system activate
+/// the previous one. Skipped while another terminale window (Settings, a second
+/// terminal) is still up, and when the user has already moved to another app.
+fn hide_quake_window(window: &Window) {
+    window.set_visible(false);
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::runtime::{AnyObject, Bool};
+        use objc2::{class, msg_send};
+        // SAFETY: standard NSApplication / NSWindow calls on the main thread;
+        // the array and its windows are owned by the shared application.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            if app.is_null() {
+                return;
+            }
+            let active: Bool = msg_send![app, isActive];
+            if !active.as_bool() {
+                return;
+            }
+            let windows: *mut AnyObject = msg_send![app, windows];
+            let count: usize = msg_send![windows, count];
+            for i in 0..count {
+                let w: *mut AnyObject = msg_send![windows, objectAtIndex: i];
+                let visible: Bool = msg_send![w, isVisible];
+                if visible.as_bool() {
+                    return;
+                }
+            }
+            let _: () = msg_send![app, hide: std::ptr::null_mut::<AnyObject>()];
+        }
+    }
+}
+
+/// macOS: undo the application-level hide of [`hide_quake_window`], without
+/// which a window ordered in stays invisible. No-op when not hidden.
+#[cfg(target_os = "macos")]
+fn macos_unhide() {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    // SAFETY: standard NSApplication call on the shared app, main thread.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if !app.is_null() {
+            let _: () = msg_send![app, unhideWithoutActivation];
         }
     }
 }
@@ -1601,7 +1655,7 @@ pub(crate) fn toggle_quake(
             // surface can wedge presentation. Pump completion and snaps
             // already restore; this instant path must too.
             set_window_alpha(&state.window, 255);
-            state.window.set_visible(false);
+            hide_quake_window(&state.window);
         }
         return;
     }
@@ -1610,6 +1664,8 @@ pub(crate) fn toggle_quake(
     //   edge == Off  → restore exact saved geometry (legacy behaviour);
     //   edge != Off  → compute from the selected monitor + size + margin.
     state.quake_visible = true;
+    #[cfg(target_os = "macos")]
+    macos_unhide();
     // The window is about to be presentable again. A previous hide very likely
     // ended with the compositor refusing frames to the collapsing window, which
     // latches `presentation_throttled`; leaving it latched here would make the
@@ -1665,13 +1721,11 @@ pub(crate) fn toggle_quake(
 
     // macOS dock modes: the dock geometry is computed against the screen work
     // area (see `compute_quake_target`/`dock_work_area`), so the shared winit
-    // animation path below positions the window flush — but only once AppKit's
-    // menu-bar frame constraining is disabled (it otherwise drops the window a
-    // bar-height, the empty-strip bug). Also activate so a Quake show triggered
-    // from another app takes keyboard focus.
+    // animation path below positions the window flush (AppKit's menu-bar frame
+    // constraining is off since the window was created). Activate so a Quake
+    // show triggered from another app takes keyboard focus.
     #[cfg(target_os = "macos")]
     if quake_cfg.edge != terminale_config::QuakeEdge::Off {
-        macos_disable_frame_constraining(&state.window);
         macos_activate();
     }
 
@@ -2115,7 +2169,7 @@ pub(crate) fn pump_quake_anim(state: &mut RunningState) -> Option<std::time::Dur
             settle_window_size(state, w, h);
             crate::render_main(state);
         } else {
-            state.window.set_visible(false);
+            hide_quake_window(&state.window);
         }
         // Fade: always return to full opacity once the animation is over —
         // a hidden transparent window would otherwise reappear invisible on

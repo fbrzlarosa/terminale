@@ -346,8 +346,90 @@ pub struct ShortcutsConfig {
 
 impl Default for ShortcutsConfig {
     fn default() -> Self {
-        // Defaults remapped to Ctrl so Windows/Linux users get the same
-        // UX out of the box.
+        if cfg!(target_os = "macos") {
+            Self::macos_defaults()
+        } else {
+            Self::ctrl_defaults()
+        }
+    }
+}
+
+impl ShortcutsConfig {
+    /// Default bindings on macOS: the same actions on the Cmd key, following
+    /// the platform's own conventions (Cmd+C / Cmd+V, Cmd+D to split, …).
+    /// Everything not listed is identical to [`Self::ctrl_defaults`].
+    #[must_use]
+    pub fn macos_defaults() -> Self {
+        Self {
+            new_tab: "Cmd+T".into(),
+            close_tab: "Cmd+W".into(),
+            // Next / previous tab stay on Ctrl+Tab: Cmd+Tab belongs to the
+            // system's app switcher.
+            move_tab_left: "Cmd+Shift+ArrowLeft".into(),
+            move_tab_right: "Cmd+Shift+ArrowRight".into(),
+            profile_picker: "Cmd+Shift+T".into(),
+            restart_tab: "Cmd+Shift+R".into(),
+            copy: "Cmd+C".into(),
+            paste: "Cmd+V".into(),
+            select_all: "Cmd+A".into(),
+            find: "Cmd+F".into(),
+            clear: "Cmd+K".into(),
+            settings: "Cmd+,".into(),
+            font_increase: "Cmd+=".into(),
+            font_decrease: "Cmd+-".into(),
+            font_reset: "Cmd+0".into(),
+            scroll_line_up: "Cmd+Shift+ArrowUp".into(),
+            scroll_line_down: "Cmd+Shift+ArrowDown".into(),
+            scroll_page_up: "Cmd+PageUp".into(),
+            scroll_page_down: "Cmd+PageDown".into(),
+            scroll_top: "Cmd+Home".into(),
+            scroll_bottom: "Cmd+End".into(),
+            ai_assistant: "Cmd+Shift+I".into(),
+            command_palette: "Cmd+Shift+P".into(),
+            explain_selection: "Cmd+Shift+E".into(),
+            clear_scrollback: "Cmd+Shift+K".into(),
+            split_right: "Cmd+D".into(),
+            split_down: "Cmd+Shift+D".into(),
+            close_pane: "Cmd+Shift+W".into(),
+            toggle_pane_zoom: "Cmd+Shift+Enter".into(),
+            activate_tab_1: "Cmd+1".into(),
+            activate_tab_2: "Cmd+2".into(),
+            activate_tab_3: "Cmd+3".into(),
+            activate_tab_4: "Cmd+4".into(),
+            activate_tab_5: "Cmd+5".into(),
+            activate_tab_6: "Cmd+6".into(),
+            activate_tab_7: "Cmd+7".into(),
+            activate_tab_8: "Cmd+8".into(),
+            activate_tab_9: "Cmd+9".into(),
+            copy_mode: "Cmd+Shift+X".into(),
+            // Quick-select stays on Ctrl+Shift+Space: password managers and
+            // launchers claim Cmd+Shift+Space system-wide.
+            // The platform's full-screen chord; F11 is "Show Desktop" there.
+            toggle_fullscreen: "Ctrl+Cmd+F".into(),
+            new_window: "Cmd+N".into(),
+            ..Self::ctrl_defaults()
+        }
+    }
+
+    /// Move a config still carrying the untouched Ctrl defaults to the macOS
+    /// ones. Returns whether anything changed.
+    ///
+    /// Releases before the macOS defaults existed wrote every Ctrl binding out
+    /// to `config.toml`, so new defaults alone would never reach those
+    /// installs. The table is replaced only when it matches the old defaults
+    /// in full: one customised binding means the user has made it their own,
+    /// and it is left alone.
+    pub fn adopt_macos_defaults(&mut self) -> bool {
+        if *self != Self::ctrl_defaults() {
+            return false;
+        }
+        *self = Self::macos_defaults();
+        true
+    }
+
+    /// Default bindings on Windows and Linux.
+    #[must_use]
+    pub fn ctrl_defaults() -> Self {
         Self {
             new_tab: "Ctrl+T".into(),
             close_tab: "Ctrl+W".into(),
@@ -450,7 +532,7 @@ impl Default for ShortcutsConfig {
             // Broadcast input — unbound by default to avoid accidents.
             toggle_broadcast_input: String::new(),
             // Open a new top-level window — Ctrl+Shift+N is the standard
-            // "new window" shortcut on both Windows and macOS.
+            // "new window" shortcut.
             new_window: "Ctrl+Shift+N".into(),
             // Move-tab / move-pane window actions — unbound by default so
             // they never conflict; bind here or trigger from the palette.
@@ -756,7 +838,8 @@ fn default_mouse_count() -> u8 {
 pub struct KeybindsConfig {
     /// Global hotkey that toggles the Quake drop-down window. Accepts
     /// strings like `"Ctrl+`"`, `"Alt+Space"`, `"Ctrl+Shift+T"`. Empty
-    /// = Quake mode disabled.
+    /// = Quake mode disabled. On macOS the key is the one that types the
+    /// named character on the active keyboard layout.
     pub quake: String,
     /// In-app shortcuts (every action that lives inside the terminal
     /// window — tab management, find, copy/paste, …).
@@ -858,6 +941,66 @@ impl KeybindsConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── Platform defaults ─────────────────────────────────────────────────────
+
+    #[test]
+    fn default_shortcuts_follow_the_platform() {
+        let want = if cfg!(target_os = "macos") {
+            ShortcutsConfig::macos_defaults()
+        } else {
+            ShortcutsConfig::ctrl_defaults()
+        };
+        assert_eq!(ShortcutsConfig::default(), want);
+    }
+
+    #[test]
+    fn macos_defaults_use_cmd_for_the_clipboard() {
+        let sc = ShortcutsConfig::macos_defaults();
+        assert_eq!(sc.copy, "Cmd+C");
+        assert_eq!(sc.paste, "Cmd+V");
+    }
+
+    /// Two actions on one chord would leave the second unreachable.
+    #[test]
+    fn default_shortcuts_never_collide() {
+        for sc in [
+            ShortcutsConfig::macos_defaults(),
+            ShortcutsConfig::ctrl_defaults(),
+        ] {
+            let table = toml::Value::try_from(&sc).unwrap();
+            let mut seen = std::collections::HashMap::new();
+            for (action, binding) in table.as_table().unwrap() {
+                let binding = binding.as_str().unwrap().to_string();
+                if binding.is_empty() {
+                    continue;
+                }
+                if let Some(other) = seen.insert(binding.clone(), action.clone()) {
+                    panic!("{binding} is bound to both {other} and {action}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn untouched_ctrl_defaults_are_upgraded_on_macos() {
+        let mut sc = ShortcutsConfig::ctrl_defaults();
+        assert!(sc.adopt_macos_defaults());
+        assert_eq!(sc, ShortcutsConfig::macos_defaults());
+        // Idempotent: the upgraded table is no longer a candidate.
+        assert!(!sc.adopt_macos_defaults());
+    }
+
+    #[test]
+    fn customised_shortcuts_are_never_rewritten() {
+        let mut sc = ShortcutsConfig {
+            paste: "Ctrl+V".into(),
+            ..ShortcutsConfig::ctrl_defaults()
+        };
+        let before = sc.clone();
+        assert!(!sc.adopt_macos_defaults());
+        assert_eq!(sc, before);
+    }
 
     // ── validate() ────────────────────────────────────────────────────────────
 

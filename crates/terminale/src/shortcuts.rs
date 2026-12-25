@@ -138,6 +138,79 @@ pub(crate) fn pressed_key_name(
     None
 }
 
+/// Every name the pressed key answers to in a binding, best match first.
+///
+/// Bindings name characters, and layouts disagree about which key carries a
+/// punctuation character: on an Italian keyboard `-` is the US `/` key. The
+/// character the key really types is therefore tried before its US position,
+/// which stays as a fallback for characters the layout can't type directly.
+/// Letters and digits keep matching by position alone.
+pub(crate) fn pressed_key_names(
+    physical: PhysicalKey,
+    logical: &winit::keyboard::Key,
+) -> Vec<String> {
+    let mut names = Vec::with_capacity(2);
+    if let winit::keyboard::Key::Character(s) = logical {
+        match s.as_str() {
+            "`" | "-" | "=" | "[" | "]" | "\\" | ";" | "'" | "," | "." | "/" => {
+                names.push(s.to_string());
+            }
+            // `+` separates tokens in a binding, so "zoom in" is spelled `=`.
+            // On layouts with a dedicated `+` key, that key is the one meant.
+            "+" => names.push("=".to_string()),
+            _ => {}
+        }
+    }
+    if let Some(position) = pressed_key_name(physical, logical) {
+        if !names.contains(&position) {
+            names.push(position);
+        }
+    }
+    names
+}
+
+/// macOS: `true` while Cmd is held. Cmd chords are commands and never insert
+/// text; winit nonetheless reports the bare character for them.
+///
+/// Always `false` elsewhere: the Super key belongs to the desktop there, and its
+/// release is easily lost to it — which would leave the keyboard dead.
+pub(crate) fn is_command_chord(mods: &ModifiersState) -> bool {
+    cfg!(target_os = "macos") && mods.super_key()
+}
+
+/// The modifiers to encode a key press with.
+///
+/// On macOS, Option is how a layout types much of its punctuation — on an
+/// Italian keyboard `@ # [ ] { }` all need it — so once it has produced a
+/// character it is spent, exactly like Shift. Encoding it as Meta as well sent
+/// `ESC @` instead of `@`, making those characters impossible to type.
+pub(crate) fn encoding_modifiers(
+    mods: &ModifiersState,
+    logical: &winit::keyboard::Key,
+) -> ModifiersState {
+    if cfg!(target_os = "macos") {
+        without_composing_option(*mods, logical)
+    } else {
+        *mods
+    }
+}
+
+/// Drop Alt when it went into composing `logical`. With Ctrl or Cmd held winit
+/// reports the character *without* Option, so there Alt is still a modifier.
+fn without_composing_option(
+    mods: ModifiersState,
+    logical: &winit::keyboard::Key,
+) -> ModifiersState {
+    let composed = matches!(logical, winit::keyboard::Key::Character(_))
+        && !mods.control_key()
+        && !mods.super_key();
+    if composed {
+        mods - ModifiersState::ALT
+    } else {
+        mods
+    }
+}
+
 /// `true` when the pressed combo is a bare **Ctrl+C** — Ctrl held, no other
 /// modifier, and the key resolving to `c` (layout-independent via
 /// [`pressed_key_name`]). Drives the smart-copy fallback in the keyboard
@@ -158,6 +231,11 @@ pub(crate) fn is_bare_ctrl_c(
 
 // ── resolve_shortcut ─────────────────────────────────────────────────────────
 
+/// `true` when `binding` is exactly `pressed` + `key`.
+pub(crate) fn binding_matches(binding: &str, pressed: ModFlags, key: &str) -> bool {
+    parse_binding(binding).is_some_and(|(m, k)| m == pressed && k.eq_ignore_ascii_case(key))
+}
+
 /// Match the pressed key + modifiers against every shortcut binding in
 /// `sc`, returning the first action whose binding matches. This is what
 /// makes the settings-panel remaps actually take effect.
@@ -173,16 +251,13 @@ pub(crate) fn resolve_shortcut(
         alt: mods.alt_key(),
         meta: mods.super_key(),
     };
-    let key = pressed_key_name(physical, logical)?;
-
-    for (binding, action) in shortcut_table(sc) {
-        if let Some((bm, bk)) = parse_binding(binding) {
-            if bm == pressed && bk.eq_ignore_ascii_case(&key) {
-                return Some(action);
-            }
-        }
-    }
-    None
+    let table = shortcut_table(sc);
+    pressed_key_names(physical, logical).iter().find_map(|key| {
+        table
+            .iter()
+            .find(|(binding, _)| binding_matches(binding, pressed, key))
+            .map(|(_, action)| *action)
+    })
 }
 
 /// Every configured shortcut binding string paired with its action.
@@ -948,6 +1023,13 @@ pub(crate) fn extract_block_output_text(
 
 // ── binding_for ───────────────────────────────────────────────────────────────
 
+/// What the Super/Cmd key is called on this platform.
+const SUPER_LABEL: &str = if cfg!(target_os = "macos") {
+    "Cmd"
+} else {
+    "Super"
+};
+
 /// Render a binding string for *display* — `ctrl+shift+ArrowLeft` → `Ctrl+Shift+←`.
 ///
 /// Bindings are stored as the user typed them in the TOML, which means the
@@ -968,7 +1050,7 @@ pub(crate) fn pretty_binding(binding: &str) -> String {
                 "ctrl" | "control" => "Ctrl".to_string(),
                 "shift" => "Shift".to_string(),
                 "alt" | "option" | "opt" => "Alt".to_string(),
-                "super" | "cmd" | "command" | "win" | "meta" => "Super".to_string(),
+                "super" | "cmd" | "command" | "win" | "meta" => SUPER_LABEL.to_string(),
                 "arrowleft" | "left" => "\u{2190}".to_string(),
                 "arrowup" | "up" => "\u{2191}".to_string(),
                 "arrowright" | "right" => "\u{2192}".to_string(),
@@ -1328,7 +1410,7 @@ pub(crate) fn handle_key_table_input(
     };
 
     // Try to match against the table's bindings.
-    let key_name = pressed_key_name(physical, logical);
+    let key_names = pressed_key_names(physical, logical);
     let pressed_mods = ModFlags {
         ctrl: state.modifiers.control_key(),
         shift: state.modifiers.shift_key(),
@@ -1336,16 +1418,11 @@ pub(crate) fn handle_key_table_input(
         meta: state.modifiers.super_key(),
     };
 
-    let matched = key_name.as_deref().and_then(|k| {
-        table.bindings.iter().find(|entry| {
-            if entry.key.is_empty() {
-                return false;
-            }
-            let Some((bm, bk)) = parse_binding(&entry.key) else {
-                return false;
-            };
-            bm == pressed_mods && bk.eq_ignore_ascii_case(k)
-        })
+    let matched = key_names.iter().find_map(|k| {
+        table
+            .bindings
+            .iter()
+            .find(|entry| binding_matches(&entry.key, pressed_mods, k))
     });
 
     if let Some(entry) = matched {
@@ -1376,9 +1453,7 @@ pub(crate) fn handle_key_table_leader(
     logical: &winit::keyboard::Key,
     key_tables: &[terminale_config::KeyTable],
 ) -> bool {
-    let Some(key_name) = pressed_key_name(physical, logical) else {
-        return false;
-    };
+    let key_names = pressed_key_names(physical, logical);
     let pressed_mods = ModFlags {
         ctrl: state.modifiers.control_key(),
         shift: state.modifiers.shift_key(),
@@ -1387,13 +1462,10 @@ pub(crate) fn handle_key_table_leader(
     };
 
     for (idx, table) in key_tables.iter().enumerate() {
-        if table.leader.is_empty() {
-            continue;
-        }
-        let Some((bm, bk)) = parse_binding(&table.leader) else {
-            continue;
-        };
-        if bm == pressed_mods && bk.eq_ignore_ascii_case(&key_name) {
+        if key_names
+            .iter()
+            .any(|k| binding_matches(&table.leader, pressed_mods, k))
+        {
             state.active_key_table = Some(crate::ActiveKeyTable {
                 table_idx: idx,
                 entered_at: std::time::Instant::now(),
@@ -1465,6 +1537,7 @@ pub(crate) fn translate_key(
 
     match logical_key {
         Key::Named(named) => named_key_bytes(*named, app_cursor),
+        Key::Character(_) if is_command_chord(mods) => None,
         Key::Character(s) => Some(s.as_bytes().to_vec()),
         _ => text.map(|t| t.as_bytes().to_vec()),
     }
@@ -2219,11 +2292,7 @@ pub(crate) fn scroll_to_bytes(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        binding_for, build_fix_prompt, build_scrollback_export_content, combo_shadows_user_binding,
-        extract_block_output_lines, extract_block_output_text, is_bare_ctrl_c, pretty_binding,
-        scrollback_export_filename, translate_key,
-    };
+    use super::*;
     use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey, SmolStr};
 
     // ── pretty_binding ────────────────────────────────────────────────────────
@@ -2242,7 +2311,10 @@ mod tests {
             "Ctrl+Shift+\u{2192}"
         );
         assert_eq!(pretty_binding("alt+ArrowUp"), "Alt+\u{2191}");
-        assert_eq!(pretty_binding("super+PageDown"), "Super+PgDn");
+        assert_eq!(
+            pretty_binding("super+PageDown"),
+            format!("{SUPER_LABEL}+PgDn")
+        );
         assert_eq!(pretty_binding("ctrl+shift+p"), "Ctrl+Shift+P");
         assert_eq!(pretty_binding("Escape"), "Esc");
         assert_eq!(pretty_binding("ctrl+Backquote"), "Ctrl+`");
@@ -2263,6 +2335,112 @@ mod tests {
 
     fn key_char(c: &str) -> Key {
         Key::Character(SmolStr::new(c))
+    }
+
+    // ── Layout-aware matching ─────────────────────────────────────────────────
+
+    /// Italian layout: `-` is typed by the key US keyboards call `/`, and the
+    /// key at the US `-` position types `'`.
+    #[test]
+    fn punctuation_matches_the_character_the_layout_types() {
+        let sc = terminale_config::ShortcutsConfig::ctrl_defaults();
+        let resolve = |code, c: &str| {
+            resolve_shortcut(
+                &ModifiersState::CONTROL,
+                PhysicalKey::Code(code),
+                &key_char(c),
+                &sc,
+            )
+        };
+        assert!(matches!(
+            resolve(KeyCode::Slash, "-"),
+            Some(crate::ShortcutAction::FontDecrease)
+        ));
+        // A dedicated `+` key zooms in.
+        assert!(matches!(
+            resolve(KeyCode::BracketRight, "+"),
+            Some(crate::ShortcutAction::FontIncrease)
+        ));
+        // The US position keeps working as a fallback.
+        assert!(matches!(
+            resolve(KeyCode::Minus, "'"),
+            Some(crate::ShortcutAction::FontDecrease)
+        ));
+    }
+
+    #[test]
+    fn typed_character_wins_over_the_us_position() {
+        assert_eq!(
+            pressed_key_names(PhysicalKey::Code(KeyCode::Slash), &key_char("-")),
+            ["-", "/"]
+        );
+        assert_eq!(
+            pressed_key_names(PhysicalKey::Code(KeyCode::KeyV), &key_char("v")),
+            ["V"]
+        );
+    }
+
+    #[test]
+    fn cmd_v_pastes_with_the_macos_defaults() {
+        let sc = terminale_config::ShortcutsConfig::macos_defaults();
+        assert!(matches!(
+            resolve_shortcut(
+                &ModifiersState::SUPER,
+                PhysicalKey::Code(KeyCode::KeyV),
+                &key_char("v"),
+                &sc,
+            ),
+            Some(crate::ShortcutAction::Paste)
+        ));
+    }
+
+    // ── macOS: Option composes, Cmd never types ───────────────────────────────
+
+    /// Option+ò is how an Italian keyboard types `@`.
+    #[test]
+    fn option_is_spent_once_it_composed_a_character() {
+        let mods = without_composing_option(ModifiersState::ALT, &key_char("@"));
+        assert_eq!(
+            translate_key(
+                &mods,
+                PhysicalKey::Code(KeyCode::Semicolon),
+                &key_char("@"),
+                None,
+                false
+            ),
+            Some(b"@".to_vec())
+        );
+        // Shift+Option+è types `{`: only Option goes.
+        assert_eq!(
+            without_composing_option(ModifiersState::ALT | ModifiersState::SHIFT, &key_char("{")),
+            ModifiersState::SHIFT
+        );
+    }
+
+    #[test]
+    fn option_stays_a_modifier_where_it_composes_nothing() {
+        let ctrl_alt = ModifiersState::ALT | ModifiersState::CONTROL;
+        assert_eq!(without_composing_option(ctrl_alt, &key_char("c")), ctrl_alt);
+        assert_eq!(
+            without_composing_option(ModifiersState::ALT, &Key::Named(NamedKey::ArrowLeft)),
+            ModifiersState::ALT
+        );
+    }
+
+    #[test]
+    fn unbound_cmd_chord_types_nothing_on_macos() {
+        let bytes = translate_key(
+            &ModifiersState::SUPER,
+            PhysicalKey::Code(KeyCode::KeyV),
+            &key_char("v"),
+            None,
+            false,
+        );
+        if cfg!(target_os = "macos") {
+            assert_eq!(bytes, None);
+        } else {
+            assert_eq!(bytes, Some(b"v".to_vec()));
+        }
     }
 
     // ── is_bare_ctrl_c (smart copy) ───────────────────────────────────────────

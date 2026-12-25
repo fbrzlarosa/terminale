@@ -470,6 +470,18 @@ explain_selection = "Ctrl+Shift+E"
 # … every action is rebindable; see Settings → Keybinds for the full list.
 ```
 
+The values above are the Windows/Linux defaults. On **macOS** the defaults use
+Cmd instead: `Cmd+C` / `Cmd+V`, `Cmd+T`, `Cmd+W`, `Cmd+F`, `Cmd+1`…`9`,
+`Cmd+Shift+P`, `Cmd+D` / `Cmd+Shift+D` to split, `Ctrl+Cmd+F` for full screen.
+Tab cycling stays on `Ctrl+Tab`, and `quake` on ``Ctrl+` ``. A file that still
+holds every Ctrl default is moved to these when it is loaded; if any shortcut
+was customised, nothing is changed.
+
+A binding names the character printed on the key. On macOS the Quake hotkey is
+looked up in the keyboard layout active when it is registered (at launch, or
+when the binding changes). Where no key types `` ` `` directly, it means the key
+left of `1`.
+
 #### `[[keybinds.custom]]`, `[[keybinds.key_tables]]`, `[[keybinds.mouse]]`
 
 ```toml
