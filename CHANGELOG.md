@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 
 ## [Unreleased]
 
+## [0.1.57]
+
 ### Changed
 - **macOS: shortcuts now use Cmd.** Copy and paste are Cmd+C / Cmd+V, new tab
   is Cmd+T, split is Cmd+D / Cmd+Shift+D, and so on; the defaults were the
@@ -1816,7 +1818,8 @@ Sections in each release (only include those with entries):
 - Tests       — significant test infra changes
 -->
 
-[Unreleased]: https://github.com/fbrzlarosa/terminale/compare/v0.1.56...HEAD
+[Unreleased]: https://github.com/fbrzlarosa/terminale/compare/v0.1.57...HEAD
+[0.1.57]: https://github.com/fbrzlarosa/terminale/compare/v0.1.56...v0.1.57
 [0.1.56]: https://github.com/fbrzlarosa/terminale/compare/v0.1.55...v0.1.56
 [0.1.55]: https://github.com/fbrzlarosa/terminale/compare/v0.1.54...v0.1.55
 [0.1.54]: https://github.com/fbrzlarosa/terminale/compare/v0.1.53...v0.1.54
