@@ -43,6 +43,8 @@ mod links;
 mod linux_window;
 #[cfg(target_os = "macos")]
 mod macos_hotkey;
+#[cfg(target_os = "macos")]
+mod macos_overlay;
 mod markdown;
 mod monitor_names;
 mod mouse;
@@ -3394,6 +3396,17 @@ impl TerminaleApp {
         }
     }
 
+    /// Keep the AI window in the same level as the terminals when "stay on top" is
+    /// about to change to `on`, or it would drop behind them. Call before updating
+    /// the terminals; does nothing when they already have that value.
+    fn sync_ai_window_level(&self, on: bool) {
+        if let Some(ai) = &self.ai_assistant {
+            if self.windows.iter().any(|w| w.always_on_top != on) {
+                apply_window_level(&ai.window, on);
+            }
+        }
+    }
+
     /// Index of the terminal window whose OS `WindowId` is `id`, if any.
     /// Used to route window events; an index (rather than a borrow) lets the
     /// caller re-borrow `self.windows[idx]` alongside disjoint `self` fields
@@ -3564,6 +3577,10 @@ impl TerminaleApp {
         // and AppKit would leave them a menu-bar height too low.
         #[cfg(target_os = "macos")]
         crate::window_anim::macos_disable_frame_constraining(&window);
+
+        // This window may be opened from a drop-down over a full-screen app.
+        #[cfg(target_os = "macos")]
+        crate::macos_overlay::clear_panel_defaults(&window);
 
         // Before any geometry request: otherwise mutter turns a monitor-sized
         // restore or Quake dock into a full-screen the window cannot leave.
@@ -4774,7 +4791,7 @@ impl TerminaleApp {
         }
         #[cfg(windows)]
         set_dwm_cloak(&window, true);
-        window.set_visible(true);
+        crate::window_anim::show_over_terminal(&window);
         #[cfg(windows)]
         set_dwm_cloak(&window, false);
         window.request_redraw();
@@ -6263,6 +6280,7 @@ impl TerminaleApp {
                 // Live-apply to every open terminal window — mirrors the
                 // settings-window apply path in `about_to_wait`.
                 let cfg = self.config.clone();
+                self.sync_ai_window_level(cfg.window.always_on_top);
                 for state in &mut self.windows {
                     state.renderer.set_cursor(cursor_params_from_config(&cfg));
                     state.bell_mode = cfg.bell.mode;
@@ -8477,7 +8495,7 @@ impl ApplicationHandler<UserEvent> for TerminaleApp {
                         if let Some(tab) = state.tabs.get(state.active_tab) {
                             let _ = tab.session.write_input(cmd.as_bytes());
                         }
-                        state.window.focus_window();
+                        crate::window_anim::take_focus(&state.window);
                         state.window.request_redraw();
                     }
                 }
@@ -9662,7 +9680,7 @@ impl ApplicationHandler<UserEvent> for TerminaleApp {
                 );
                 self.settings = Some(win);
             } else if let Some(s) = &self.settings {
-                s.window.focus_window();
+                crate::window_anim::take_focus(&s.window);
             }
         }
 
@@ -9688,10 +9706,11 @@ impl ApplicationHandler<UserEvent> for TerminaleApp {
                     state.renderer.queue(),
                     seed,
                     Some(term_ctx),
+                    self.config.window.always_on_top,
                 );
                 self.ai_assistant = Some(win);
             } else if let Some(ai) = self.ai_assistant.as_mut() {
-                ai.window.focus_window();
+                crate::window_anim::take_focus(&ai.window);
                 // Already open: if a seed prompt came in, submit it now.
                 if let Some(prompt) = seed {
                     ai.submit_prompt(prompt);
@@ -9780,6 +9799,9 @@ impl ApplicationHandler<UserEvent> for TerminaleApp {
             self.config.window.always_on_top = on;
             if let Some(s) = self.settings.as_mut() {
                 s.sync_always_on_top(on);
+            }
+            if let Some(ai) = &self.ai_assistant {
+                apply_window_level(&ai.window, on);
             }
             self.config_save_due =
                 Some(std::time::Instant::now() + std::time::Duration::from_millis(600));
@@ -10906,6 +10928,7 @@ impl ApplicationHandler<UserEvent> for TerminaleApp {
                     self.config = new_cfg;
                     // Live-apply to EVERY open terminal window.
                     let cfg = self.config.clone();
+                    self.sync_ai_window_level(cfg.window.always_on_top);
                     for state in &mut self.windows {
                         state.renderer.set_cursor(cursor_params_from_config(&cfg));
                         state.bell_mode = cfg.bell.mode;

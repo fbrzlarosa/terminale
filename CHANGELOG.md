@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
   match the keys that type `-` and `=` (or `+`), not only their US positions.
 - **The right-click menu showed fixed shortcuts** instead of the configured
   ones.
+- **macOS: the Quake drop-down now opens over a full-screen app** instead of
+  sliding you to a desktop. It takes the keyboard there, and hiding it gives the
+  keyboard back to that app. Menus, dialogs and Settings opened from it appear
+  over the full-screen app too.
+- **The AI window no longer opens behind a terminal set to stay on top.** It now
+  follows `always_on_top`, as Settings already did.
 
 ## [0.1.56]
 

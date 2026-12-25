@@ -91,6 +91,8 @@ impl AiAssistantWindow {
         // the focused pane; sent once as a leading system message so even a
         // plain open reasons about the real OS/shell/cwd/last failure.
         term_context: Option<String>,
+        // Whether the terminal it opens from is pinned above other windows.
+        always_on_top: bool,
     ) -> Self {
         let mut attrs = crate::app_icon::with_app_identity(Window::default_attributes())
             .with_title("terminale — AI")
@@ -108,15 +110,16 @@ impl AiAssistantWindow {
         );
 
         // Stay in front of the terminal it was opened from, whatever layer that
-        // terminal is in — see `linux_window::set_transient_for`. This window
-        // has no level of its own, so before this it went behind a Quake
-        // drop-down or an extension-held terminal every time.
+        // terminal is in — see `linux_window::set_transient_for`. The level
+        // below only covers a terminal pinned by the user's own setting.
         #[cfg(all(unix, not(target_os = "macos")))]
         crate::linux_window::set_transient_for(&window, parent);
         // Only the branch above reads it; every other platform stacks these
         // windows correctly without being told who their parent is.
         #[cfg(not(all(unix, not(target_os = "macos"))))]
         let _ = parent;
+
+        crate::window_anim::apply_window_level(&window, always_on_top);
 
         let surface = instance
             .create_surface(Arc::clone(&window))
@@ -201,10 +204,10 @@ impl AiAssistantWindow {
         this.render_frame();
         #[cfg(windows)]
         set_dwm_cloak(&this.window, true);
-        this.window.set_visible(true);
+        crate::window_anim::show_over_terminal(&this.window);
         #[cfg(windows)]
         set_dwm_cloak(&this.window, false);
-        this.window.focus_window();
+        crate::window_anim::take_focus(&this.window);
         this.first_frame_done = true;
         // Auto-submit the seed prompt (e.g. "Explain this output: …") so the
         // assistant is already streaming an answer when the window appears.

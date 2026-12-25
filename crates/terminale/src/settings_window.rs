@@ -434,12 +434,12 @@ impl SettingsWindow {
         #[cfg(windows)]
         set_dwm_cloak(&this.window, true);
 
-        this.window.set_visible(true);
+        crate::window_anim::show_over_terminal(&this.window);
 
         #[cfg(windows)]
         set_dwm_cloak(&this.window, false);
 
-        this.window.focus_window();
+        crate::window_anim::take_focus(&this.window);
 
         this
     }

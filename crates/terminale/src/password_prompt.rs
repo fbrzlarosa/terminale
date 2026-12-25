@@ -195,7 +195,7 @@ impl PasswordPrompt {
 
         #[cfg(windows)]
         set_dwm_cloak(&this.window, true);
-        this.window.set_visible(true);
+        crate::window_anim::show_over_terminal(&this.window);
         #[cfg(windows)]
         set_dwm_cloak(&this.window, false);
         crate::window_anim::take_focus(&this.window);

@@ -197,6 +197,8 @@ The global toggle hotkey lives in `[keybinds] quake = "Ctrl+\`"`, not here.
 last geometry on show/hide; picking an edge instead docks it there, sized by
 `size_percent` and inset by `margin_px`. See **Settings → Quake** for
 `display` (which monitor), `hide_on_focus_loss`, and `show_on_all_desktops`.
+On macOS the drop-down also opens on top of a full-screen app, whatever
+`show_on_all_desktops` says; the menu bar stays that app's while it is there.
 
 ### `[gpu]`
 

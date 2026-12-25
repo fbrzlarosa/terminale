@@ -50,11 +50,40 @@ pub(crate) fn toggle_fullscreen(state: &mut RunningState) {
     if is_fs {
         state.window.set_fullscreen(None);
     } else {
+        #[cfg(target_os = "macos")]
+        macos_leave_overlay(&state.window);
         state
             .window
             .set_fullscreen(Some(Fullscreen::Borderless(None)));
     }
     state.window.request_redraw();
+}
+
+/// macOS: an overlay shown over a full-screen app can't go full screen itself;
+/// make it an ordinary window of the active app first.
+#[cfg(target_os = "macos")]
+fn macos_leave_overlay(window: &Window) {
+    if crate::macos_overlay::is_overlay(window) {
+        crate::macos_overlay::set_overlay(window, false);
+        macos_activate();
+    }
+}
+
+/// macOS: whether `rect` (physical px) is on a screen showing a full-screen app.
+#[cfg(target_os = "macos")]
+fn macos_full_screen_app_at(window: &Window, rect: terminale_config::WindowRect) -> bool {
+    let (x, y, w, h) = rect;
+    #[allow(clippy::cast_possible_wrap)]
+    let center = (x + (w / 2) as i32, y + (h / 2) as i32);
+    let Some(monitor) = monitor_at(window, center) else {
+        return false;
+    };
+    // winit scales each monitor's coordinates by its own factor.
+    let scale = monitor.scale_factor();
+    crate::macos_overlay::full_screen_app_at((
+        f64::from(center.0) / scale,
+        f64::from(center.1) / scale,
+    ))
 }
 
 /// Toggle broadcast-input mode for the focused window.
@@ -102,6 +131,8 @@ pub(crate) fn toggle_zen_mode(state: &mut RunningState) {
         apply_zen_chrome(state);
         if state.config_zen_fullscreen() && !state.zen_was_fullscreen {
             use winit::window::Fullscreen;
+            #[cfg(target_os = "macos")]
+            macos_leave_overlay(&state.window);
             state
                 .window
                 .set_fullscreen(Some(Fullscreen::Borderless(None)));
@@ -280,35 +311,7 @@ pub(crate) fn set_click_through_windows(window: &Window) {
 /// drop-down appears on whichever workspace the hotkey is pressed.
 #[cfg(target_os = "macos")]
 pub(crate) fn set_window_on_all_desktops(window: &Window, enable: bool) {
-    use objc2::msg_send;
-    use objc2::runtime::AnyObject;
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-    let Ok(handle) = window.window_handle() else {
-        return;
-    };
-    let RawWindowHandle::AppKit(h) = handle.as_raw() else {
-        return;
-    };
-    let ns_view = h.ns_view.as_ptr().cast::<AnyObject>();
-    // SAFETY: `ns_view` is a live NSView owned by winit; `-window`,
-    // `-collectionBehavior`, and `-setCollectionBehavior:` are standard AppKit
-    // selectors safe to send from the main thread (where winit runs us).
-    unsafe {
-        let ns_window: *mut AnyObject = msg_send![ns_view, window];
-        if ns_window.is_null() {
-            return;
-        }
-        // NSWindowCollectionBehaviorCanJoinAllSpaces.
-        const CAN_JOIN_ALL_SPACES: u64 = 1 << 0;
-        let current: u64 = msg_send![ns_window, collectionBehavior];
-        let next = if enable {
-            current | CAN_JOIN_ALL_SPACES
-        } else {
-            current & !CAN_JOIN_ALL_SPACES
-        };
-        let _: () = msg_send![ns_window, setCollectionBehavior: next];
-    }
+    crate::macos_overlay::set_on_all_spaces(window, enable);
 }
 
 #[cfg(target_os = "windows")]
@@ -1427,10 +1430,6 @@ fn monitor_under_pointer(
 /// displays. Falls back to `current_monitor()` when the window rect can't be
 /// read or there are no enumerable monitors.
 pub(crate) fn monitor_for_window(window: &Window) -> Option<winit::monitor::MonitorHandle> {
-    let monitors: Vec<_> = window.available_monitors().collect();
-    if monitors.is_empty() {
-        return window.current_monitor();
-    }
     let Ok(pos) = window.outer_position() else {
         return window.current_monitor();
     };
@@ -1440,6 +1439,13 @@ pub(crate) fn monitor_for_window(window: &Window) -> Option<winit::monitor::Moni
         pos.x + (size.width / 2) as i32,
         pos.y + (size.height / 2) as i32,
     );
+    monitor_at(window, center)
+}
+
+/// The monitor containing (or nearest to) a point in physical px, falling back
+/// to the one the OS reports for `window`.
+fn monitor_at(window: &Window, point: (i32, i32)) -> Option<winit::monitor::MonitorHandle> {
+    let monitors: Vec<_> = window.available_monitors().collect();
     let rects: Vec<(i32, i32, u32, u32)> = monitors
         .iter()
         .map(|m| {
@@ -1450,7 +1456,7 @@ pub(crate) fn monitor_for_window(window: &Window) -> Option<winit::monitor::Moni
             (p.x, p.y, s.width, s.height)
         })
         .collect();
-    monitor_index_for_point(&rects, center)
+    monitor_index_for_point(&rects, point)
         .map(|i| monitors[i].clone())
         .or_else(|| window.current_monitor())
 }
@@ -1714,6 +1720,18 @@ pub(crate) fn toggle_quake(
         }
     }
 
+    // Over a full-screen app, drop down on top of it: activating terminale would
+    // slide the user to a desktop Space instead. Decided on every show, while
+    // the window is hidden.
+    #[cfg(target_os = "macos")]
+    let over_full_screen = {
+        let over = state.window.fullscreen().is_none()
+            && target_and_mon.is_some_and(|(r, _)| macos_full_screen_app_at(&state.window, r));
+        let overlay = crate::macos_overlay::set_overlay(&state.window, over);
+        tracing::debug!(over, overlay, "quake: full-screen app in front");
+        overlay
+    };
+
     // Apply the window-wide always-on-top flag — Quake no longer overrides
     // it. `window.always_on_top` is the single source of truth for all
     // window modes including docked Quake.
@@ -1725,7 +1743,7 @@ pub(crate) fn toggle_quake(
     // constraining is off since the window was created). Activate so a Quake
     // show triggered from another app takes keyboard focus.
     #[cfg(target_os = "macos")]
-    if quake_cfg.edge != terminale_config::QuakeEdge::Off {
+    if quake_cfg.edge != terminale_config::QuakeEdge::Off && !over_full_screen {
         macos_activate();
     }
 
@@ -1874,7 +1892,21 @@ pub(crate) fn take_focus(window: &Window) {
     if crate::linux_window::activate_window(window) {
         return;
     }
+    #[cfg(target_os = "macos")]
+    if crate::macos_overlay::focus_overlay(window) {
+        return;
+    }
     window.focus_window();
+}
+
+/// Show a new menu, dialog or tool window on top of the terminal. Use instead of
+/// `set_visible(true)`.
+pub(crate) fn show_over_terminal(window: &Window) {
+    #[cfg(target_os = "macos")]
+    crate::macos_overlay::follow_terminal(window);
+    window.set_visible(true);
+    #[cfg(target_os = "macos")]
+    crate::macos_overlay::bring_to_front(window);
 }
 
 /// Force the app's own idea of "this window is focused" to match immediately
