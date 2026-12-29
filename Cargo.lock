@@ -6170,7 +6170,7 @@ dependencies = [
 
 [[package]]
 name = "terminale"
-version = "0.1.58"
+version = "0.1.59"
 dependencies = [
  "anyhow",
  "arboard",
@@ -6229,7 +6229,7 @@ dependencies = [
 
 [[package]]
 name = "terminale-ai"
-version = "0.1.58"
+version = "0.1.59"
 dependencies = [
  "async-trait",
  "bytes",
@@ -6244,7 +6244,7 @@ dependencies = [
 
 [[package]]
 name = "terminale-config"
-version = "0.1.58"
+version = "0.1.59"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -6263,7 +6263,7 @@ dependencies = [
 
 [[package]]
 name = "terminale-core"
-version = "0.1.58"
+version = "0.1.59"
 dependencies = [
  "bytes",
  "parking_lot",
@@ -6277,7 +6277,7 @@ dependencies = [
 
 [[package]]
 name = "terminale-ipc"
-version = "0.1.58"
+version = "0.1.59"
 dependencies = [
  "serde",
  "serde_json",
@@ -6286,7 +6286,7 @@ dependencies = [
 
 [[package]]
 name = "terminale-plugin"
-version = "0.1.58"
+version = "0.1.59"
 dependencies = [
  "mlua",
  "parking_lot",
@@ -6298,7 +6298,7 @@ dependencies = [
 
 [[package]]
 name = "terminale-render"
-version = "0.1.58"
+version = "0.1.59"
 dependencies = [
  "bytemuck",
  "cosmic-text",
@@ -6319,7 +6319,7 @@ dependencies = [
 
 [[package]]
 name = "terminale-ssh"
-version = "0.1.58"
+version = "0.1.59"
 dependencies = [
  "async-trait",
  "bytes",
@@ -6334,7 +6334,7 @@ dependencies = [
 
 [[package]]
 name = "terminale-term"
-version = "0.1.58"
+version = "0.1.59"
 dependencies = [
  "alacritty_terminal",
  "image",
@@ -6348,7 +6348,7 @@ dependencies = [
 
 [[package]]
 name = "terminale-ui"
-version = "0.1.58"
+version = "0.1.59"
 dependencies = [
  "arboard",
  "global-hotkey",
@@ -8416,7 +8416,7 @@ checksum = "3ae8337f8a065cfc972643663ea4279e04e7256de865aa66fe25cec5fb912d3f"
 
 [[package]]
 name = "xtask"
-version = "0.1.58"
+version = "0.1.59"
 dependencies = [
  "anyhow",
  "clap",

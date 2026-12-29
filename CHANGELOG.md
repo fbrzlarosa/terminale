@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 
 ## [Unreleased]
 
+## [0.1.59]
+
 ### Security
 - **Updated the libraries with known vulnerabilities**: TLS and certificate
   checks (rustls, webpki), SSH (russh), the updater's archive extraction (zip),
@@ -1836,7 +1838,8 @@ Sections in each release (only include those with entries):
 - Tests       — significant test infra changes
 -->
 
-[Unreleased]: https://github.com/fbrzlarosa/terminale/compare/v0.1.58...HEAD
+[Unreleased]: https://github.com/fbrzlarosa/terminale/compare/v0.1.59...HEAD
+[0.1.59]: https://github.com/fbrzlarosa/terminale/compare/v0.1.58...v0.1.59
 [0.1.58]: https://github.com/fbrzlarosa/terminale/compare/v0.1.57...v0.1.58
 [0.1.57]: https://github.com/fbrzlarosa/terminale/compare/v0.1.56...v0.1.57
 [0.1.56]: https://github.com/fbrzlarosa/terminale/compare/v0.1.55...v0.1.56
