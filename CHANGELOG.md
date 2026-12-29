@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 
 ## [Unreleased]
 
+### Security
+- **Updated the libraries with known vulnerabilities**: TLS and certificate
+  checks (rustls, webpki), SSH (russh), the updater's archive extraction (zip),
+  D-Bus and JSON parsing. RSA keys used for SSH are no longer exposed to the
+  Marvin timing attack.
+
+### Changed
+- Building from source needs Rust 1.89.
+
 ## [0.1.58]
 
 ### Fixed

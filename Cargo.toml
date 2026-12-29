@@ -24,7 +24,7 @@ exclude = ["vendor/glyphon"]
 [workspace.package]
 version = "0.1.58"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.89"
 authors = ["terminale contributors"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/fbrzlarosa/terminale"
@@ -185,7 +185,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 futures-util = "0.3"
 async-trait = "0.1"
 serde_json = "1"
-# 0.62.5+ — earlier lines carry RUSTSEC/GHSA advisories. <=0.62.3 add four
+# 0.65+ — earlier lines carry RUSTSEC/GHSA advisories. <=0.62.3 add four
 # GHSAs (client wrong-length X25519 pre-auth DoS GHSA-g9hv-x236-4qp3, all-zero
 # Curve25519 encode_mpint OOB, pty-req terminal-mode panic, channel-scoped
 # callbacks reachable without an open channel); the client-side DoS is patched
@@ -193,7 +193,7 @@ serde_json = "1"
 # is no longer a separate dep. Crypto backend: `ring` instead of the default
 # `aws-lc-rs` — aws-lc-sys needs CMake/NASM toolchains that the Windows dev/CI
 # boxes don't carry.
-russh = { version = "0.63.0", default-features = false, features = ["flate2", "ring", "rsa"] }
+russh = { version = "0.65.4", default-features = false, features = ["flate2", "ring", "rsa"] }
 mlua = { version = "0.12", features = ["lua54", "vendored", "send"] }
 resvg = { version = "0.48", default-features = false }
 usvg = { version = "0.48", default-features = false }
@@ -204,7 +204,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # Self-update from GitHub releases. rustls (no OpenSSL); handles .tar.gz (Unix)
 # and .zip (Windows) assets and atomically replaces the on-disk binary without
 # touching the running process (the update applies on the next launch).
-self_update = { version = "0.44", default-features = false, features = ["reqwest", "rustls", "archive-tar", "archive-zip", "compression-flate2", "compression-zip-deflate"] }
+self_update = { version = "1.4", default-features = false, features = ["github", "reqwest", "rustls", "archive-tar", "archive-zip", "compression-tar-gz", "compression-zip-deflate"] }
 # SHA-256 verification of the downloaded asset against its published .sha256.
 sha2 = "0.11"
 # Atomically replace the currently-running executable on disk (handles the

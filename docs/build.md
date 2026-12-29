@@ -5,7 +5,7 @@ native graphics/PTY prerequisites for your OS.
 
 ## Prerequisites
 
-- **Rust 1.88+** (install via [rustup](https://rustup.rs)).
+- **Rust 1.89+** (install via [rustup](https://rustup.rs)).
 - A GPU/driver with Vulkan, Metal, DX12, or OpenGL — `wgpu` picks the best
   available backend automatically.
 

@@ -16,7 +16,7 @@ Windows &middot; macOS &middot; Linux — no Electron, no webview, no telemetry.
 [![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-50fa7b?style=for-the-badge&labelColor=1a1b26)](#license)
 [![Discussions](https://img.shields.io/github/discussions/fbrzlarosa/terminale?style=for-the-badge&color=8be9fd&labelColor=1a1b26)](https://github.com/fbrzlarosa/terminale/discussions)
 
-[![Rust](https://img.shields.io/badge/rust-1.88+-bd93f9?style=for-the-badge&logo=rust&logoColor=white&labelColor=1a1b26)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/rust-1.89+-bd93f9?style=for-the-badge&logo=rust&logoColor=white&labelColor=1a1b26)](https://www.rust-lang.org)
 [![GPU](https://img.shields.io/badge/gpu-wgpu-ff79c6?style=for-the-badge&labelColor=1a1b26)](https://wgpu.rs)
 [![Platforms](https://img.shields.io/badge/win%20%C2%B7%20macOS%20%C2%B7%20linux-one%20codebase-6272a4?style=for-the-badge&labelColor=1a1b26)](#install)
 [![Built with Claude Code](https://img.shields.io/badge/built%20with-Claude%20Code-d97757?style=for-the-badge&labelColor=1a1b26)](https://claude.com/claude-code)

@@ -45,8 +45,6 @@ pub enum AuthMethod {
     /// Plain password.
     Password(String),
     /// Private-key file on disk. Optional passphrase for encrypted keys.
-    /// Prefer ed25519 keys — RSA keys link the `rsa` crate
-    /// (RUSTSEC-2023-0071, a Marvin-attack timing side-channel).
     Key {
         /// Path to the private key file (OpenSSH or PEM).
         path: PathBuf,

@@ -474,9 +474,7 @@ pub enum SshAuthMethod {
     /// Preferred — no key material touches the config file.
     #[default]
     Agent,
-    /// Use the private key at `key_path` (OpenSSH or PEM). Prefer ed25519
-    /// keys: RSA keys pull in the `rsa` crate, which is subject to
-    /// RUSTSEC-2023-0071 (a Marvin-attack timing side-channel).
+    /// Use the private key at `key_path` (OpenSSH or PEM).
     Key,
     /// Interactive password — prompted on connect (never stored in config).
     Password,

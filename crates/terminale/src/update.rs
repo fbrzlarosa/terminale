@@ -41,8 +41,8 @@ pub fn latest_version() -> Result<String> {
         .repo_name(REPO)
         .build()?
         .fetch()?;
-    let latest = releases.first().context("no releases found")?;
-    Ok(latest.version.clone())
+    let latest = releases.latest().context("no releases found")?;
+    Ok(latest.version().to_owned())
 }
 
 /// `Some(new_version)` if a newer release than the running binary exists,
@@ -103,8 +103,8 @@ pub fn download_and_apply(interactive: bool) -> Result<UpdateOutcome> {
         .repo_name(REPO)
         .build()?
         .fetch()?;
-    let latest = releases.first().context("no releases found")?;
-    if !self_update::version::bump_is_greater(current_version(), &latest.version)? {
+    let latest = releases.latest().context("no releases found")?;
+    if !self_update::version::bump_is_greater(current_version(), latest.version())? {
         return Ok(UpdateOutcome::UpToDate);
     }
 
@@ -131,16 +131,17 @@ pub fn download_and_apply(interactive: bool) -> Result<UpdateOutcome> {
     // check is correct here.
     #[allow(clippy::case_sensitive_file_extension_comparisons)]
     let asset = latest
-        .assets
+        .assets()
         .iter()
         .find(|a| {
-            a.name.contains(target) && (a.name.ends_with(".tar.gz") || a.name.ends_with(".zip"))
+            a.name().contains(target)
+                && (a.name().ends_with(".tar.gz") || a.name().ends_with(".zip"))
         })
         .ok_or_else(|| anyhow!("no release asset matching target {target}"))?;
 
     let tmp = tempfile::tempdir().context("create temp dir for download")?;
-    let archive = tmp.path().join(&asset.name);
-    download_and_verify(&latest.version, &asset.name, &latest.assets, &archive)?;
+    let archive = tmp.path().join(asset.name());
+    download_and_verify(latest.version(), asset.name(), latest.assets(), &archive)?;
 
     // Extract the binary and atomically replace ourselves on disk.
     let bin = if cfg!(windows) {
@@ -151,7 +152,7 @@ pub fn download_and_apply(interactive: bool) -> Result<UpdateOutcome> {
     let out = tmp.path().join("extracted");
     std::fs::create_dir_all(&out)?;
 
-    let candidates = archive_bin_candidates(&asset.name, bin);
+    let candidates = archive_bin_candidates(asset.name(), bin);
 
     // Whichever candidate matches, the file lands at `out.join(candidate)`:
     // both the tar (`unpack_in`) and zip backends preserve the entry's full
@@ -170,8 +171,8 @@ pub fn download_and_apply(interactive: bool) -> Result<UpdateOutcome> {
     let extracted = extracted.ok_or_else(|| {
         let tried = candidates.join(", ");
         match last_err {
-            Some(e) => anyhow!("extract {bin} from {} (tried: {tried}): {e}", asset.name),
-            None => anyhow!("extract {bin} from {} (tried: {tried})", asset.name),
+            Some(e) => anyhow!("extract {bin} from {} (tried: {tried}): {e}", asset.name()),
+            None => anyhow!("extract {bin} from {} (tried: {tried})", asset.name()),
         }
     })?;
     if running_binary_is_gone() {
@@ -182,7 +183,7 @@ pub fn download_and_apply(interactive: bool) -> Result<UpdateOutcome> {
     }
     place_new_binary(&extracted)?;
 
-    Ok(UpdateOutcome::Staged(latest.version.clone()))
+    Ok(UpdateOutcome::Staged(latest.version().to_owned()))
 }
 
 /// Candidate archive-internal paths for the binary, in priority order.
@@ -251,21 +252,21 @@ pub fn migrate_to_user_install() -> Result<std::path::PathBuf> {
         .repo_name(REPO)
         .build()?
         .fetch()?;
-    let latest = releases.first().context("no releases found")?;
+    let latest = releases.latest().context("no releases found")?;
     let target = self_update::get_target();
     #[allow(clippy::case_sensitive_file_extension_comparisons)]
     let asset = latest
-        .assets
+        .assets()
         .iter()
-        .find(|a| a.name.contains(target) && a.name.ends_with(".zip"))
+        .find(|a| a.name().contains(target) && a.name().ends_with(".zip"))
         .ok_or_else(|| anyhow!("no portable release asset matching target {target}"))?;
     let tmp = tempfile::tempdir().context("create temp dir for download")?;
-    let archive = tmp.path().join(&asset.name);
-    download_and_verify(&latest.version, &asset.name, &latest.assets, &archive)?;
+    let archive = tmp.path().join(asset.name());
+    download_and_verify(latest.version(), asset.name(), latest.assets(), &archive)?;
 
     let out = tmp.path().join("extracted");
     std::fs::create_dir_all(&out)?;
-    let candidates = archive_bin_candidates(&asset.name, "terminale.exe");
+    let candidates = archive_bin_candidates(asset.name(), "terminale.exe");
     let mut extracted: Option<std::path::PathBuf> = None;
     for cand in &candidates {
         if self_update::Extract::from_source(&archive)
@@ -277,7 +278,7 @@ pub fn migrate_to_user_install() -> Result<std::path::PathBuf> {
         }
     }
     let extracted =
-        extracted.ok_or_else(|| anyhow!("extract terminale.exe from {}", asset.name))?;
+        extracted.ok_or_else(|| anyhow!("extract terminale.exe from {}", asset.name()))?;
 
     // ── 2. Install under %LOCALAPPDATA%\terminale\bin ───────────────────────
     let local = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA not set")?;
@@ -576,18 +577,20 @@ fn apply_macos_bundle_swap(
                 parent.display()
             );
         }
-        return Ok(UpdateOutcome::InstallerRequired(latest.version.clone()));
+        return Ok(UpdateOutcome::InstallerRequired(
+            latest.version().to_owned(),
+        ));
     }
 
     let target = self_update::get_target();
     let asset_name = macos_app_asset_name(target);
-    if !latest.assets.iter().any(|a| a.name == asset_name) {
+    if !latest.assets().iter().any(|a| a.name() == asset_name) {
         bail!("no {asset_name} published for this release");
     }
 
     let tmp = tempfile::tempdir().context("create temp dir for download")?;
     let zip = tmp.path().join(&asset_name);
-    download_and_verify(&latest.version, &asset_name, &latest.assets, &zip)?;
+    download_and_verify(latest.version(), &asset_name, latest.assets(), &zip)?;
 
     // Extract with `ditto`, which preserves the bundle's symlinks, permissions,
     // and code signature (plain unzip can mangle all three).
@@ -634,7 +637,7 @@ fn apply_macos_bundle_swap(
     match std::fs::rename(&staged, bundle) {
         Ok(()) => {
             std::fs::remove_dir_all(&old).ok();
-            Ok(UpdateOutcome::Staged(latest.version.clone()))
+            Ok(UpdateOutcome::Staged(latest.version().to_owned()))
         }
         Err(e) => {
             std::fs::rename(&old, bundle).ok();
@@ -675,7 +678,7 @@ fn apply_via_installer(
              manager that installed it (e.g. `brew upgrade terminale` or your distro's tool)"
         );
     }
-    Ok(UpdateOutcome::SwitchRequired(latest.version.clone()))
+    Ok(UpdateOutcome::SwitchRequired(latest.version().to_owned()))
 }
 
 /// Download release asset `name` to `dest` and verify it against its
@@ -688,7 +691,7 @@ fn download_and_verify(
     dest: &Path,
 ) -> Result<()> {
     let sum_name = format!("{name}.sha256");
-    if !assets.iter().any(|a| a.name == sum_name) {
+    if !assets.iter().any(|a| a.name() == sum_name) {
         bail!("no {sum_name} checksum published for this release");
     }
 
