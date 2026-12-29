@@ -1,8 +1,10 @@
+# Early warning for breakage coming with the next Rust, not a gate: once a week
+# is plenty.
 name: Nightly
 
 on:
   schedule:
-    - cron: "0 4 * * *" # 04:00 UTC daily
+    - cron: "0 4 * * 3" # Wednesdays 04:00 UTC
   workflow_dispatch:
 
 env:
