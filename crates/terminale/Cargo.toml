@@ -134,11 +134,11 @@ futures-util.workspace = true
 raw-window-handle.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Read the OS's real mouse-button state (NSEvent +pressedMouseButtons) so a
-# dropped trackpad button-release can't leave a stale "left held" flag that
-# turns plain cursor motion into a runaway selection. objc2 0.6 is already in
-# the tree (via arboard); we only call one class method, no typed AppKit
-# bindings needed.
+# Read the OS's real mouse-button state (the current NSEvent's type and
+# +pressedMouseButtons) so a dropped trackpad button-release can't leave a stale
+# "left held" flag that turns plain cursor motion into a runaway selection.
+# objc2 0.6 is already in the tree (via arboard); a few plain getters, no typed
+# AppKit bindings needed.
 objc2 = "0.6"
 # Quake dock-mode positioning uses native NSWindow.setFrame against
 # NSScreen.visibleFrame: winit's set_outer_position double-counts the macOS

@@ -693,17 +693,39 @@ fn current_os_modifiers() -> ModifiersState {
     )
 }
 
-/// macOS: is the primary (left) mouse/trackpad button physically down *right
-/// now*, per the OS? winit can silently drop a trackpad button-release (e.g.
-/// when focus changes mid-gesture), leaving our tracked `held_button` stuck
-/// `Some(Left)` so plain cursor motion is misread as a drag-selection. Querying
-/// `NSEvent +pressedMouseButtons` (bit 0 = primary button) gives the ground
-/// truth so we can recover. Cheap state read; safe to call from the main thread.
+/// Does the OS say the cursor motion being handled is a plain move, made with
+/// the left button up? A button-release can go missing on macOS (focus changes
+/// mid-gesture, a title-bar drag swallows it), leaving our tracked
+/// `held_button` stuck on `Left`; this is the ground truth to recover from.
+///
+/// The type of the current event is what tells a lost release from one that is
+/// merely about to arrive: winit sends a `CursorMoved` ahead of every release,
+/// and by then `pressedMouseButtons` (live state, not the event's) already
+/// reads "up". `AppKit` only sends `mouseMoved` when no button is down, and
+/// winit delivers it synchronously, so `currentEvent` is the event in hand.
 #[cfg(target_os = "macos")]
-fn macos_left_button_down() -> bool {
+fn motion_with_left_button_up() -> bool {
+    use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
-    let buttons: usize = unsafe { msg_send![class!(NSEvent), pressedMouseButtons] };
-    buttons & 1 != 0
+    const NS_EVENT_TYPE_MOUSE_MOVED: usize = 5;
+    // SAFETY: plain AppKit getters, called on the main thread (winit's event
+    // handler); `currentEvent` may be nil, which is checked before use.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let event: *mut AnyObject = msg_send![app, currentEvent];
+        if event.is_null() {
+            return false;
+        }
+        let kind: usize = msg_send![event, type];
+        let buttons: usize = msg_send![class!(NSEvent), pressedMouseButtons];
+        kind == NS_EVENT_TYPE_MOUSE_MOVED && buttons & 1 == 0
+    }
+}
+
+/// Elsewhere releases are delivered reliably: trust the tracked state.
+#[cfg(not(target_os = "macos"))]
+fn motion_with_left_button_up() -> bool {
+    false
 }
 
 fn main() -> Result<()> {
@@ -2773,6 +2795,10 @@ struct TermWindow {
     /// Most recently *pressed* mouse button (None if no button is held).
     /// Drives mouse-drag reporting under SGR 1006.
     held_button: Option<MouseButton>,
+    /// The focused app was sent a left-button press (mouse reporting) and not
+    /// yet the matching release. Lets a lost release be made up for, so the
+    /// app isn't left dragging a selection behind the cursor.
+    app_owed_left_release: bool,
     /// Last grid cell reported to an app under mouse-motion reporting
     /// (SGR drag / any-motion). Used to dedupe per-cell so we don't flood
     /// the PTY with one report per pixel. Reset on button state changes.
@@ -3725,6 +3751,7 @@ impl TerminaleApp {
             last_titlebar_click: None,
             last_tab_click: None,
             held_button: None,
+            app_owed_left_release: false,
             last_motion_cell: None,
             tab_press: None,
             group_press: None,
@@ -8879,6 +8906,9 @@ impl ApplicationHandler<UserEvent> for TerminaleApp {
                 // button is held and the focused app has MOUSE_DRAG /
                 // MOUSE_MOTION on, emit the SGR motion sequence.
                 let pos_px_motion = (position.x as f32, position.y as f32);
+                // First drop a left button that is only held in our books:
+                // reported as is, the motion would be a drag to the app.
+                crate::mouse::recover_lost_left_release(state, pos_px_motion);
                 let consumed_by_app = report_mouse_motion(state, pos_px_motion);
 
                 // Pane header close-X hover tracking.
@@ -9055,20 +9085,9 @@ impl ApplicationHandler<UserEvent> for TerminaleApp {
                 // genuinely held. On macOS trackpads a release can go missing,
                 // leaving a stale `selection_press_px` that previously turned
                 // plain cursor motion into a runaway selection ("it selects as
-                // soon as I move/lift my finger"). Gate on the tracked button.
-                // `mut` is only taken on macOS (the self-heal below); elsewhere
-                // the binding is never reassigned.
-                #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-                let mut left_held = state.held_button == Some(winit::event::MouseButton::Left);
-                // macOS self-heal: if we *think* the button is held but the OS
-                // says it isn't, winit dropped the release — drop the stale flag
-                // so motion stops being misread as a drag. Only queried when the
-                // tracked state claims "held", so it never runs on plain motion.
-                #[cfg(target_os = "macos")]
-                if left_held && !macos_left_button_down() {
-                    state.held_button = None;
-                    left_held = false;
-                }
+                // soon as I move/lift my finger"). Gate on the tracked button,
+                // which `recover_lost_left_release` has corrected above.
+                let left_held = state.held_button == Some(winit::event::MouseButton::Left);
                 if !left_held {
                     state.selection_press_px = None;
                     state.selecting = false;

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 
 ## [Unreleased]
 
+### Fixed
+- **macOS: moving the cursor after a tap could select text in programs that
+  handle the mouse themselves** (Claude Code, vim, htop). When the system lost
+  the tap's release, they were told the button was still down.
+
 ## [0.1.57]
 
 ### Changed

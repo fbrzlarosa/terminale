@@ -101,16 +101,79 @@ pub(crate) fn maybe_report_mouse(
         _ => return false,
     };
     let modifiers = mouse_modifier_bits(state);
-    let action = if pressed { 'M' } else { 'm' };
-    let seq = format!(
-        "\x1b[<{};{};{}{}",
-        base + modifiers,
-        col + 1,
-        row + 1,
-        action
-    );
+    let seq = sgr_mouse_seq(base + modifiers, col, row, pressed);
     let _ = tab.session.write_input(seq.as_bytes());
     true
+}
+
+/// Make up for a left-button release that never reached us (see
+/// [`crate::motion_with_left_button_up`]): forget the held button and, when the
+/// focused app was sent the press, send it the release it is still waiting for.
+/// Must run before the motion is reported or read as a selection drag.
+pub(crate) fn recover_lost_left_release(state: &mut RunningState, pos_px: (f32, f32)) {
+    // The OS is only asked when we believe a press is outstanding, so this
+    // costs nothing on plain motion.
+    if !left_press_outstanding(state.held_button, state.app_owed_left_release)
+        || !crate::motion_with_left_button_up()
+    {
+        return;
+    }
+    if state.held_button == Some(MouseButton::Left) {
+        state.held_button = None;
+    }
+    state.last_motion_cell = None;
+    if !std::mem::take(&mut state.app_owed_left_release) {
+        return;
+    }
+    let Some((col, row)) = crate::panes::focused_pane_cell_clamped(state, pos_px) else {
+        return;
+    };
+    let seq = sgr_mouse_seq(mouse_modifier_bits(state), col, row, false);
+    if let Some(tab) = state.tabs.get(state.active_tab) {
+        // The app may have quit or turned mouse mode off since the press.
+        if tab.emulator.lock().mouse_mode().enabled() {
+            let _ = tab.session.write_input(seq.as_bytes());
+        }
+    }
+}
+
+/// Is a left press still waiting for its release, for us or for the app? The
+/// two differ after a focus loss, which clears `held` but tells the app nothing.
+#[must_use]
+fn left_press_outstanding(held: Option<MouseButton>, app_owed_release: bool) -> bool {
+    held == Some(MouseButton::Left) || app_owed_release
+}
+
+/// Whether the app is owed a left release after a left-button event. Only an
+/// event that was forwarded to it changes the debt, except that a new press it
+/// never saw starts a gesture of our own and voids the old one.
+#[must_use]
+fn left_release_owed(owed: bool, pressed: bool, forwarded: bool) -> bool {
+    if pressed {
+        forwarded
+    } else {
+        owed && !forwarded
+    }
+}
+
+/// SGR-1006 mouse report for a 0-based cell: `M` press / motion, `m` release.
+#[must_use]
+fn sgr_mouse_seq(code: u32, col: u16, row: u16, pressed: bool) -> String {
+    let action = if pressed { 'M' } else { 'm' };
+    format!("\x1b[<{};{};{}{}", code, col + 1, row + 1, action)
+}
+
+/// Button code of a motion report: a held button is a drag (0/1/2), none is
+/// base 3 and only exists under any-motion (1003). `None` = nothing to report.
+#[must_use]
+fn motion_button_code(held: Option<MouseButton>, any_motion: bool) -> Option<u32> {
+    match held {
+        Some(MouseButton::Left) => Some(0),
+        Some(MouseButton::Middle) => Some(1),
+        Some(MouseButton::Right) => Some(2),
+        Some(_) => None,
+        None => any_motion.then_some(3),
+    }
 }
 
 /// Report a mouse-motion event to the PTY (SGR 1006 with bit 32 for
@@ -150,19 +213,8 @@ pub(crate) fn report_mouse_motion(state: &mut RunningState, pos_px: (f32, f32)) 
         state.last_motion_cell = None;
         return false;
     };
-    // Button base: a held button → 0/1/2; no button → only report under
-    // any-motion (1003), encoded as base 3 ("no button").
-    let base = match state.held_button {
-        Some(MouseButton::Left) => 0u32,
-        Some(MouseButton::Middle) => 1,
-        Some(MouseButton::Right) => 2,
-        Some(_) => return false,
-        None => {
-            if !mode.motion {
-                return false; // pure 1002 drag needs a held button
-            }
-            3
-        }
+    let Some(base) = motion_button_code(state.held_button, mode.motion) else {
+        return false;
     };
     // Emit only when the cell changes (xterm reports per-cell, not per-pixel).
     if state.last_motion_cell != Some((col, row)) {
@@ -170,7 +222,7 @@ pub(crate) fn report_mouse_motion(state: &mut RunningState, pos_px: (f32, f32)) 
         let modifiers = mouse_modifier_bits(state);
         // Bit 5 (32) flags the event as a motion event.
         let code = base + modifiers + 32;
-        let seq = format!("\x1b[<{};{};{}M", code, col + 1, row + 1);
+        let seq = sgr_mouse_seq(code, col, row, true);
         if let Some(tab) = state.tabs.get(active) {
             let _ = tab.session.write_input(seq.as_bytes());
         }
@@ -338,12 +390,13 @@ pub(crate) fn handle_mouse(state: &mut RunningState, button: MouseButton, btn_st
     // App requested mouse reporting? Forward the event and bail before
     // any local handling kicks in. Only kicks in when the cursor is
     // over the terminal grid (`cell_at_pixel` returns Some).
-    if maybe_report_mouse(
-        state,
-        pos_px,
-        button,
-        matches!(btn_state, ElementState::Pressed),
-    ) {
+    let pressed = matches!(btn_state, ElementState::Pressed);
+    let forwarded = maybe_report_mouse(state, pos_px, button, pressed);
+    if button == MouseButton::Left {
+        state.app_owed_left_release =
+            left_release_owed(state.app_owed_left_release, pressed, forwarded);
+    }
+    if forwarded {
         return;
     }
 
@@ -757,6 +810,45 @@ mod tests {
 
     fn no_mods() -> ModifiersState {
         ModifiersState::empty()
+    }
+
+    /// A tap whose release got lost must not turn the next plain motion into a
+    /// drag: that is what made apps with mouse reporting select text as the
+    /// cursor moved.
+    #[test]
+    fn lost_left_release_stops_reading_as_a_drag() {
+        // Tap forwarded to the app, release never delivered.
+        let owed = left_release_owed(false, true, true);
+        assert!(owed);
+        assert!(left_press_outstanding(Some(MouseButton::Left), owed));
+        // Uncorrected, any motion is a left drag…
+        assert_eq!(motion_button_code(Some(MouseButton::Left), true), Some(0));
+        // …corrected, it is buttonless, or not reported at all under 1002.
+        assert_eq!(motion_button_code(None, true), Some(3));
+        assert_eq!(motion_button_code(None, false), None);
+    }
+
+    #[test]
+    fn app_is_owed_a_release_until_it_gets_one() {
+        // Press and release both forwarded: settled, nothing to make up for.
+        assert!(!left_release_owed(true, false, true));
+        assert!(!left_press_outstanding(None, false));
+        // Released where it could not be forwarded (off the grid, Shift held),
+        // or focus lost mid-press: still owed although no button is held.
+        assert!(left_release_owed(true, false, false));
+        assert!(left_press_outstanding(None, true));
+        // A click the app never saw owes it nothing.
+        assert!(!left_release_owed(false, true, false));
+        assert!(!left_release_owed(false, false, false));
+        // Another button being held is not a left press.
+        assert!(!left_press_outstanding(Some(MouseButton::Right), false));
+    }
+
+    #[test]
+    fn sgr_mouse_seq_is_one_based_and_marks_releases() {
+        assert_eq!(sgr_mouse_seq(0, 0, 0, true), "\x1b[<0;1;1M");
+        assert_eq!(sgr_mouse_seq(0, 9, 4, false), "\x1b[<0;10;5m");
+        assert_eq!(sgr_mouse_seq(35, 9, 4, true), "\x1b[<35;10;5M");
     }
 
     fn ctrl_mods() -> ModifiersState {
