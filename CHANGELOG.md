@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 
 ## [Unreleased]
 
+## [0.1.58]
+
 ### Fixed
 - **macOS: moving the cursor after a tap could select text in programs that
   handle the mouse themselves** (Claude Code, vim, htop). When the system lost
@@ -1825,7 +1827,8 @@ Sections in each release (only include those with entries):
 - Tests       — significant test infra changes
 -->
 
-[Unreleased]: https://github.com/fbrzlarosa/terminale/compare/v0.1.57...HEAD
+[Unreleased]: https://github.com/fbrzlarosa/terminale/compare/v0.1.58...HEAD
+[0.1.58]: https://github.com/fbrzlarosa/terminale/compare/v0.1.57...v0.1.58
 [0.1.57]: https://github.com/fbrzlarosa/terminale/compare/v0.1.56...v0.1.57
 [0.1.56]: https://github.com/fbrzlarosa/terminale/compare/v0.1.55...v0.1.56
 [0.1.55]: https://github.com/fbrzlarosa/terminale/compare/v0.1.54...v0.1.55
