@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2
 - **macOS: moving the cursor after a tap could select text in programs that
   handle the mouse themselves** (Claude Code, vim, htop). When the system lost
   the tap's release, they were told the button was still down.
+- **macOS: a Quake drop-down resized by hand came back at its default size.**
+  It now reopens as you left it.
 
 ## [0.1.57]
 

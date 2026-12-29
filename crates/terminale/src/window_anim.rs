@@ -641,6 +641,10 @@ pub(crate) fn macos_screen_insets(window: &Window) -> Option<(i32, i32, i32, i32
 /// blocks for the (short) animation, which is fine for a toggle. Returns `false`
 /// when the AppKit handle/screen can't be read so the caller can fall back.
 ///
+/// `at_current_frame` rests the window at the frame it has now instead of the
+/// flush dock rect: a geometry the user gave it by hand must come back as it
+/// was, not at `size_percent`.
+///
 /// `Fade`/`None` are NOT handled here (the caller drives those: alpha pump and
 /// instant placement respectively).
 #[cfg(target_os = "macos")]
@@ -650,6 +654,7 @@ fn macos_dock_anim(
     size_percent: f32,
     margin_px: u32,
     kind: terminale_config::QuakeAnimation,
+    at_current_frame: bool,
     showing: bool,
 ) -> bool {
     use objc2::runtime::{AnyObject, Bool};
@@ -736,6 +741,8 @@ fn macos_dock_anim(
     // Flush dock rect (Cocoa coords) — mirrors `quake_dock_rect` against the
     // *visible* frame so it sits under the menu bar / clears the Dock.
     let dock = match edge {
+        // SAFETY: `-frame` returns the window's NSRect (Cocoa points).
+        _ if at_current_frame => unsafe { msg_send![ns_window, frame] },
         QuakeEdge::Top => {
             let h = vh * frac;
             NsRect {
@@ -1060,6 +1067,22 @@ pub(crate) fn rects_close(
         && (a.1 - b.1).abs() <= tol
         && (i64::from(a.2) - i64::from(b.2)).abs() <= i64::from(tol)
         && (i64::from(a.3) - i64::from(b.3)).abs() <= i64::from(tol)
+}
+
+/// The user-adjusted geometry to remember when a docked Quake window hides at
+/// `now`: `now` itself once it differs from the dock rect we applied, nothing
+/// when the window sits at the dock (including when the user put it back
+/// there). Without a dock rect to compare to, only an existing one is updated.
+#[must_use]
+pub(crate) fn user_rect_on_hide(
+    dock: Option<terminale_config::WindowRect>,
+    user: Option<terminale_config::WindowRect>,
+    now: terminale_config::WindowRect,
+) -> Option<terminale_config::WindowRect> {
+    match dock {
+        Some(dock) => (!rects_close(dock, now, 6)).then_some(now),
+        None => user.map(|_| now),
+    }
 }
 
 /// Chrome-style un-dock on title-bar drag. Called right before a title-bar
@@ -1573,14 +1596,8 @@ pub(crate) fn toggle_quake(
         // (`quake_last_dock_rect` is `None` on the very first hide — before
         // the window has ever been docked — so the first show still docks.)
         if quake_cfg.edge != terminale_config::QuakeEdge::Off {
-            if let Some(base) = state.quake_last_dock_rect {
-                if !rects_close(base, rect, 6) {
-                    state.quake_user_rect = Some(rect);
-                }
-            } else if state.quake_user_rect.is_some() {
-                // Already persisting — keep tracking the latest geometry.
-                state.quake_user_rect = Some(rect);
-            }
+            state.quake_user_rect =
+                user_rect_on_hide(state.quake_last_dock_rect, state.quake_user_rect, rect);
         }
         // Snapshot the current monitor NOW while the window is still visible.
         // `Window::current_monitor()` is reliable only when the window is
@@ -1613,6 +1630,7 @@ pub(crate) fn toggle_quake(
                 quake_cfg.size_percent,
                 quake_cfg.margin_px,
                 quake_cfg.animation,
+                state.quake_user_rect.is_some(),
                 false,
             )
         {
@@ -1775,6 +1793,8 @@ pub(crate) fn toggle_quake(
                 quake_cfg.size_percent,
                 quake_cfg.margin_px,
                 quake_cfg.animation,
+                // `rect` (just applied) is then the user's own geometry.
+                state.quake_user_rect.is_some(),
                 true,
             ) {
                 state.quake_anim = None;

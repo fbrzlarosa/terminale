@@ -16021,6 +16021,27 @@ mod tests {
         assert!(!rects_close(a, (120, 200, 800, 600), 6));
     }
 
+    /// A Quake window resized by hand must be remembered at that size, and
+    /// forgotten again once it is put back at the dock.
+    #[test]
+    fn user_rect_on_hide_follows_the_window() {
+        use crate::window_anim::user_rect_on_hide;
+        let dock = (0, 66, 2940, 900);
+        let taller = (0, 66, 2940, 1300);
+        assert_eq!(user_rect_on_hide(Some(dock), None, dock), None);
+        assert_eq!(user_rect_on_hide(Some(dock), None, taller), Some(taller));
+        // Resized again: the latest geometry wins over the remembered one.
+        let shorter = (0, 66, 2940, 500);
+        assert_eq!(
+            user_rect_on_hide(Some(dock), Some(taller), shorter),
+            Some(shorter)
+        );
+        // Back at the dock: the old size must not resurface on the next show.
+        assert_eq!(user_rect_on_hide(Some(dock), Some(taller), dock), None);
+        // Never docked: the first show still docks.
+        assert_eq!(user_rect_on_hide(None, None, taller), None);
+    }
+
     #[test]
     fn monitor_index_for_point_picks_containing_rect() {
         // Two side-by-side 1920×1080 monitors; primary at origin, second to
